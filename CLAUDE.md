@@ -12,7 +12,11 @@
   - `manuscripts/` — 원고 원본
   - `stock_images/` — 자리표시 사진 (발행 전 실제 사진으로 교체 대상)
   - `make_placeholder_images.py` — 자리표시 사진 생성
-  - `verify_runs.py` — 실행 스크립트 오프라인 검증
+  - `verify_runs.py` — 실행 스크립트 오프라인 검증.
+    문제가 있어도 **종료 코드는 0**이라, 자동화에서 통과 여부를 볼 땐
+    출력의 `problems=0` 을 확인해야 한다(`글쓰기.bat`이 그렇게 한다).
+  - `글쓰기.bat` — **원장님용.** 더블클릭하면 `git pull` → 글 목록에서 번호 선택
+    → `verify_runs.py` 검증 → 통과할 때만 임시저장까지 진행한다.
   - `run_<주차>_<주제>.py` — 글 1편당 실행 스크립트 1개
 - `clinic_supply_order_bot/` — 병원 소모품 주문 봇 (별개)
 
