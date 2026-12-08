@@ -50,12 +50,16 @@ if errorlevel 1 call :log "WARN  git pull 실패. 이 PC에 있는 파일로 진
 
 REM ---- 처음이면 기존 글을 전부 '완료'로 기록하고 끝낸다 -------------
 REM 그래야 과거 글이 한꺼번에 다시 올라가는 일이 없다.
+REM 단, 올릴 글을 직접 지정했으면 그 글은 올려야 하므로 목록만 비워 두고 계속한다.
 if not exist "%DONE%" (
     type nul > "%DONE%"
-    for /f "delims=" %%f in ('dir /b run_*.py 2^>nul') do echo %%f>> "%DONE%"
-    call :log "INIT  기존 글을 완료 목록에 기록했습니다. 다음부터 새 글만 올립니다."
-    call :log "──────── end ────────"
-    exit /b 0
+    if "%~1"=="" (
+        for /f "delims=" %%f in ('dir /b run_*.py 2^>nul') do echo %%f>> "%DONE%"
+        call :log "INIT  기존 글을 완료 목록에 기록했습니다. 다음부터 새 글만 올립니다."
+        call :log "──────── end ────────"
+        exit /b 0
+    )
+    call :log "INIT  완료 목록을 새로 만들었습니다. 지정하신 글을 올립니다."
 )
 
 REM ---- 올릴 글 고르기 ----------------------------------------------
