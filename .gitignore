@@ -3,6 +3,8 @@
 .env
 .env.*
 naver_session.json
+naver_profile/
+*_profile/
 *_session.json
 *.token
 *.key

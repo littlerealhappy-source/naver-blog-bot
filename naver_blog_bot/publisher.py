@@ -38,6 +38,7 @@
 오류 시 debug_output/error_screenshot.png 와 error_traceback.txt 를 보고 다시 보정하세요.
 """
 
+import json
 import random
 import re
 import traceback
@@ -45,8 +46,48 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, Page, TimeoutError as PWTimeout
 
 SESSION_FILE = "naver_session.json"
+# 크롬 프로필 폴더. 쿠키만 담는 storage_state 와 달리 로컬 저장소와 기기
+# 정보까지 그대로 남아, 네이버가 로그인을 훨씬 오래 유지해 준다. 쿠키만
+# 복원하던 방식에서는 엿새 만에 만료돼 무인 실행이 줄줄이 실패했다.
+# 로그인 정보가 들어 있으니 절대 커밋하지 않는다(.gitignore).
+PROFILE_DIR = "naver_profile"
 DEBUG_DIR = Path("debug_output")
 DEFAULT_EMPHASIS_COLOR = "#ff0010"
+
+
+def restore_session_cookies(context) -> None:
+    """프로필에 남지 않는 '세션 쿠키'를 파일에서 되살린다.
+
+    크롬 프로필은 만료일이 있는 쿠키만 디스크에 남기고, 만료일 없는 세션
+    쿠키는 브라우저를 닫을 때 버린다. 네이버 로그인 쿠키(NID_SES)는
+    '로그인 상태 유지'를 켜지 않으면 세션 쿠키로 발급되므로, 프로필만
+    믿으면 매번 로그아웃된 채로 뜬다. 그래서 닫기 전에 storage_state 로
+    저장해 둔 쿠키를 열 때 다시 넣어 준다.
+    (확인함: 프로필은 세션 쿠키를 잃고, storage_state 는 보존한다.)
+    """
+    path = Path(SESSION_FILE)
+    if not path.exists():
+        return
+    try:
+        cookies = json.loads(path.read_text(encoding="utf-8")).get("cookies", [])
+    except (json.JSONDecodeError, OSError) as e:
+        print(f"저장된 쿠키를 읽지 못했습니다({e}). 프로필에 남은 로그인만 사용합니다.")
+        return
+    if not cookies:
+        return
+    try:
+        context.add_cookies(cookies)
+    except Exception as e:
+        # 형식이 안 맞아도 프로필 쪽 로그인이 살아 있을 수 있으니 진행한다.
+        print(f"저장된 쿠키를 넣지 못했습니다({e}). 프로필에 남은 로그인만 사용합니다.")
+
+
+def save_session_cookies(context) -> None:
+    """닫기 전에 현재 쿠키를 파일로 남긴다. context.close() 뒤에는 못 읽는다."""
+    try:
+        context.storage_state(path=SESSION_FILE)
+    except Exception as e:
+        print(f"쿠키를 저장하지 못했습니다({e}).")
 
 
 def debug_dump(page: Page, tag: str, enabled: bool):
@@ -571,8 +612,10 @@ def open_editor_with_relogin(page: Page, context, blog_id: str, headless: bool):
     if not any(c["name"] == "NID_SES" for c in cookies):
         raise RuntimeError("로그인이 확인되지 않았습니다. 완전히 로그인한 뒤 다시 실행하세요.")
 
+    # 크롬 프로필을 쓰므로 로그인 상태는 프로필 폴더에 알아서 남는다.
+    # 예전 방식으로 만든 도구들(inspect_*.py)이 계속 돌도록 파일도 같이 써 둔다.
     context.storage_state(path=SESSION_FILE)
-    print(f"세션을 새로 저장했습니다: {SESSION_FILE}")
+    print(f"로그인 상태를 프로필({PROFILE_DIR})에 저장했습니다.")
 
     page.goto(url)
     page.locator(".se-title-text").first.wait_for(state="visible", timeout=30000)
@@ -590,9 +633,11 @@ def publish_post(
     debug: bool = True,
 ):
     """blocks 를 직접 넘기거나, 예전 방식대로 paragraphs+image_paths 를 넘겨도 된다."""
-    if not Path(SESSION_FILE).exists():
+    if not Path(PROFILE_DIR).exists():
         raise FileNotFoundError(
-            f"{SESSION_FILE} 이 없습니다. 먼저 login_setup.py 를 실행해 세션을 저장하세요."
+            f"{PROFILE_DIR} 폴더가 없습니다. 먼저 login_setup.py 를 실행해 로그인하세요.\n"
+            "(쿠키만 저장하던 예전 방식에서 크롬 프로필 방식으로 바뀌었습니다.\n"
+            " naver_session.json 이 있어도 한 번은 다시 로그인하셔야 합니다.)"
         )
 
     if blocks is None:
@@ -606,14 +651,21 @@ def publish_post(
     tags = tags or []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=headless)
-        context = browser.new_context(storage_state=SESSION_FILE)
+        # 크롬 프로필을 그대로 쓰는 방식. 브라우저와 컨텍스트가 하나로
+        # 묶여 있어 browser 객체가 따로 없고, 닫을 때도 context 를 닫는다.
+        context = p.chromium.launch_persistent_context(
+            user_data_dir=PROFILE_DIR,
+            headless=headless,
+        )
         # 링크 팝업이 클립보드를 읽으려 할 때 크롬 권한 창이 떠서 자동화가
         # 막히는 것을 방지하기 위해 클립보드 권한을 미리 허용해 둔다.
         context.grant_permissions(
             ["clipboard-read", "clipboard-write"], origin="https://blog.naver.com"
         )
-        page = context.new_page()
+        # 프로필이 버리는 세션 쿠키를 파일에서 되살린다.
+        restore_session_cookies(context)
+        # 프로필로 열면 빈 탭이 하나 먼저 떠 있다. 그 탭을 그대로 쓴다.
+        page = context.pages[0] if context.pages else context.new_page()
 
         open_editor_with_relogin(page, context, blog_id, headless)
 
@@ -651,7 +703,10 @@ def publish_post(
         finally:
             if not headless:
                 page.wait_for_timeout(3000)
-            browser.close()
+            # 닫기 전에 저장해야 한다. close() 뒤에는 쿠키를 읽을 수 없다.
+            save_session_cookies(context)
+            # 프로필 방식에서는 context 를 닫아야 로그인 상태가 디스크에 온전히 기록된다.
+            context.close()
 
 
 if __name__ == "__main__":

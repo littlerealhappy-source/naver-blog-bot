@@ -1,5 +1,6 @@
 venv/
 naver_session.json
+naver_profile/
 debug_output/
 inspect_output/
 login_error.txt
